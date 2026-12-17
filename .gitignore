@@ -1,0 +1,16 @@
+.env
+__pycache__/
+*.pyc
+artifacts/
+.venv/
+.pytest_cache/
+*.csv
+.idea/
+
+# Secrets: real values are never committed, only templates and instructions.
+secrets/*
+!secrets/*.example
+!secrets/README.md
+
+# local run outputs
+trainer.log

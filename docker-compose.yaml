@@ -1,0 +1,171 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets:
+      - db_password
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Practice 4: creates the "mlflow" database on FIRST initialisation only.
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  # ---------------------------------------------------------------- MLflow --
+  # Tracking server + model registry + artifact proxy. Backend store: database
+  # "mlflow" of the existing PostgreSQL; artifact store: volume "mlartifacts",
+  # mounted ONLY into this service and served by it (--serve-artifacts).
+  mlflow:
+    build: ./mlflow                     # FROM ghcr.io/mlflow/mlflow:v3.1.0 (+ psycopg driver)
+    image: lab4-mlflow:3.1.0
+    # mlflow/start.sh assembles the backend-store URI at runtime from the
+    # db_password secret (the image has no *_FILE convention):
+    #   mlflow server --host 0.0.0.0 --port 5000
+    #     --backend-store-uri postgresql://orders:<secret>@postgres/mlflow
+    #     --serve-artifacts --artifacts-destination /mlartifacts
+    entrypoint: ["/bin/sh", "/start.sh"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+    secrets:
+      - db_password
+    volumes:
+      - mlartifacts:/mlartifacts
+    ports:
+      - "${MLFLOW_PORT:-5000}:5000"    # operator UI, not a client API (see README)
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:5000/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+
+  # On-demand training: `docker compose run --rm trainer`. Not started by `up`.
+  trainer:
+    build:
+      context: .
+      dockerfile: training_service/Dockerfile
+    profiles: ["train"]
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MLFLOW_EXPERIMENT_NAME: house-price
+      MODEL_NAME: ${MODEL_NAME}
+      MODEL_ALIAS: ${MODEL_ALIAS}
+      N_TRIALS: ${N_TRIALS:-20}
+    depends_on:
+      mlflow:
+        condition: service_healthy
+
+  forecast-api:
+    build:
+      context: .
+      dockerfile: forecast-service/Dockerfile
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MODEL_NAME: ${MODEL_NAME}
+      MODEL_ALIAS: ${MODEL_ALIAS}
+    # No "ports": reachable only inside the Compose network.
+    depends_on:
+      mlflow:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request as u; u.urlopen('http://localhost:8001/health')",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+
+  orders-api:
+    build:
+      context: .
+      dockerfile: orders-service/Dockerfile
+      args:
+        UV_GROUPS: "--group orders"
+    image: lab4-orders-api
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_HOST: postgres
+      FORECAST_URL: http://forecast-api:8001
+      FORECAST_TIMEOUT: ${FORECAST_TIMEOUT}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
+      REDIS_HOST: redis
+      BATCH_MAX_ITEMS: ${BATCH_MAX_ITEMS:-50}
+    secrets:
+      - db_password
+      - jwt_secret_key
+    ports:
+      - "${ORDERS_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  orders-worker:
+    build:
+      context: .
+      dockerfile: orders-service/Dockerfile
+      args:
+        UV_GROUPS: "--group orders --group ml --group monitoring"
+    image: lab4-orders-worker
+    command: ["arq", "app.worker.WorkerSettings"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_HOST: postgres
+      FORECAST_URL: http://forecast-api:8001
+      FORECAST_TIMEOUT: ${FORECAST_TIMEOUT}
+      REDIS_HOST: redis
+      PRICING_MAX_TRIES: ${PRICING_MAX_TRIES:-4}
+      PRICING_RETRY_DELAY: ${PRICING_RETRY_DELAY:-2}
+      PRICING_JOB_TIMEOUT: ${PRICING_JOB_TIMEOUT:-30}
+      # bonus: drift monitoring (Evidently) scheduled as an ARQ cron job
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MODEL_NAME: ${MODEL_NAME}
+      MODEL_ALIAS: ${MODEL_ALIAS}
+      DRIFT_EVERY_MINUTES: ${DRIFT_EVERY_MINUTES:-60}
+      DRIFT_SHARE_THRESHOLD: ${DRIFT_SHARE_THRESHOLD:-0.5}
+    secrets:
+      - db_password
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+secrets:
+  db_password:
+    file: ./secrets/db_password
+  jwt_secret_key:
+    file: ./secrets/jwt_secret_key
+
+volumes:
+  pgdata:
+  redisdata:
+  mlartifacts:

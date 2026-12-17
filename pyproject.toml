@@ -1,0 +1,42 @@
+[project]
+name = "int-4"
+version = "0.1.0"
+# Python 3.12 is pinned for every service: MLflow 3.1 / evidently do not
+# support 3.14 yet. One shared uv.lock keeps versions identical everywhere.
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.115",
+    "httpx>=0.28.1",
+    "pydantic>=2.11",
+    "python-dotenv>=1.0",
+    "uvicorn>=0.34",
+]
+
+[dependency-groups]
+# orders-api and orders-worker
+orders = [
+    "arq>=0.26.3",
+    "psycopg[binary]>=3.2",
+    "pwdlib[argon2]>=0.2.1",
+    "pyjwt>=2.10.1",
+    "python-multipart>=0.0.20",
+    "sqlalchemy>=2.0.40",
+]
+# everything that loads or produces the model (trainer, forecast-api, worker)
+ml = [
+    "mlflow==3.1.0",          # identical to the server image ghcr.io/mlflow/mlflow:v3.1.0
+    "numpy>=1.26",
+    "pandas>=2.2",
+    "pyarrow>=15",
+    "scikit-learn>=1.5",
+    "xgboost>=2.1.4",
+]
+# trainer only
+train = [
+    "matplotlib>=3.9",
+    "optuna>=4.2",
+]
+# bonus: data drift monitoring in the worker
+monitoring = [
+    "evidently>=0.7",
+]

@@ -1,0 +1,160 @@
+
+===== T1 docker compose config  [17:33:41]
+mlflow image: lab4-mlflow:3.1.0 | build: mlflow (FROM ghcr.io/mlflow/mlflow:v3.1.0)
+mlartifacts mounted into: ['mlflow']
+trainer profiles: ['train']
+forecast-api ports: None
+redis ports: None
+orders-worker ports: None
+postgres ports: None
+published: {'mlflow': ['5000->5000'], 'orders-api': ['8000->8000']}
+plaintext db_password in config: 0
+
+===== T2 docker compose up -d (trainer must not start)  [17:33:43]
+ Container lab4-mlflow-1 Healthy 
+ Container lab4-mlflow-1 Started 
+ Container lab4-orders-api-1 Started 
+ Container lab4-orders-worker-1 Started 
+ Container lab4-postgres-1 Healthy 
+ Container lab4-postgres-1 Started 
+ Container lab4-redis-1 Healthy 
+ Container lab4-redis-1 Started 
+forecast-api | Exited (3) 1 second ago
+mlflow | Up 17 seconds (healthy)
+orders-api | Up 18 seconds
+orders-worker | Up 18 seconds
+postgres | Up 25 seconds (healthy)
+redis | Up 24 seconds (healthy)
+(forecast-api exits on a fresh system: no model registered yet -> see T17 / README startup order)
+
+===== T3 docker compose run --rm trainer  [17:34:15]
+2026-11-26 15:34:26,095 INFO trainer: data: 1460 rows, train=1168, test=292
+2026-11-26 15:34:26,328 INFO trainer: target skew: before=1.883, after log1p=0.121; dataset digest=5d35487b
+2026-11-26 15:34:36,812 INFO trainer: baseline Ridge hold-out: {'test_r2': 0.7994, 'test_mae': 24275.6037, 'test_rmse': 39221.0258, 'test_mape': 0.1441}
+[I 2026-11-26 15:34:40,083] Trial 0 finished with value: 0.7853376507759094 and parameters: {'n_estimators': 500, 'max_depth': 8, 'learning_rate': 0.1205712628744377, 'subsample': 0.8394633936788146, 'colsample_bytree': 0.6624074561769746, 'reg_lambda': 1.5599452033620265}. Best is trial 0 with value: 0.7853376507759094.
+[I 2026-11-26 15:35:16,340] Trial 19 finished with value: 0.8159199953079224 and parameters: {'n_estimators': 844, 'max_depth': 2, 'learning_rate': 0.03727942472162281, 'subsample': 0.7088268982128424, 'colsample_bytree': 0.7340356924459739, 'reg_lambda': 4.8415088369423565}. Best is trial 18 with value: 0.819070565700531.
+2026-11-26 15:35:16,490 INFO trainer: best trial #18 cv_r2=0.8191 params={'n_estimators': 920, 'max_depth': 2, 'learning_rate': 0.030974168810280055, 'subsample': 0.7466959430984401, 'colsample_bytree': 0.9615090662830751, 'reg_lambda': 6.244621718965128}
+2026-11-26 15:35:23,411 INFO trainer: final XGBoost hold-out: {'test_r2': 0.875, 'test_mae': 19362.8809, 'test_rmse': 30960.4551, 'test_mape': 0.1122}
+2026-11-26 15:35:24,068 INFO trainer: registered house-price version 1, alias @baseline -> v1
+2026-11-26 15:35:24,336 INFO trainer: registered house-price version 2, alias @prod -> v2
+2026-11-26 15:35:24,337 INFO trainer: comparison (hold-out, same split random_state=42):
+2026-11-26 15:35:24,337 INFO trainer:   model              R2        MAE       RMSE     MAPE
+2026-11-26 15:35:24,337 INFO trainer:   Ridge          0.7994      24276      39221   14.41%
+2026-11-26 15:35:24,337 INFO trainer:   XGBoost        0.8750      19363      30960   11.22%
+2026-11-26 15:35:24,337 INFO trainer: done in 59.1s: models:/house-price@prod -> version 2
+parent run xgboost-optuna c8a30118d179480bbea63386bfb7bdca: 20 nested child runs, best_cv_r2=0.8191
+xgboost-final   1dd6391c85ed4b43ab23788fdb64339f R2=0.8750 MAE=19363 RMSE=30960 MAPE=11.22%
+ridge-baseline  3bcf351db486482e8ee1b600d37e7854 R2=0.7994 MAE=24276 RMSE=39221 MAPE=14.41%
+  v1 run=3bcf351db486482e8ee1b600d37e7854 (ridge-baseline) @baseline
+  v2 run=1dd6391c85ed4b43ab23788fdb64339f (xgboost-final) @prod
+
+===== start forecast-api after training  [17:35:27]
+ Container lab4-forecast-api-1 Started 
+forecast-api healthy
+
+===== T4 artifacts of the final run 1dd6391c85ed4b43ab23788fdb64339f  [17:35:39]
+  data_stats.json (1910 B)
+  reference_data.parquet (17984 B)
+  target_distributions.png (30787 B)
+model (MLflow 3 stores it as a LoggedModel linked to the run; runs:/<id>/model resolves to it):
+  model_uri: models:/m-8155d0fabe904f5daefd4ed590075dfc | flavors: ['python_function', 'sklearn']
+  signature inputs : [{'type': 'double', 'name': 'GrLivArea', 'required': True}, {'type': 'double', 'name': 'TotalBsmtSF', 'required': True}, {'type': 'double', 'name': 'GarageArea', 'required': True}, {'type': 'double', 'name': 'YearBuilt', 'required': True}, {'type': 'double', 'name': 'OverallQual', 'required': True}, {'type': 'string', 'name': 'MSZoning', 'required': True}]
+  signature outputs: [{'type': 'tensor', 'tensor-spec': {'dtype': 'float32', 'shape': (-1,)}}]
+  files: ['MLmodel', 'conda.yaml', 'model.pkl', 'python_env.yaml', 'requirements.txt']
+
+===== T5 dataset input of the final run  [17:39:51]
+  dataset name=ames_train digest=5d35487b context=train source_type=local
+
+===== T6 GET /health (inside the network) vs registry alias  [17:39:52]
+{"status":"ok","model_name":"house-price","model_alias":"prod","model_version":"2"}
+registry: models:/house-price@prod -> v2
+
+===== T7 forecast port from the host  [17:39:54]
+curl exit=7 (7 = connection refused)
+
+===== T8 GET /model/data-stats vs artifact data_stats.json of the @prod run  [17:39:56]
+HTTP 200, keys: ['n_rows', 'n_columns', 'missing_fraction', 'numeric', 'categorical', 'target']
+n_rows 1460 | target skew before/after: 1.8829 0.1213
+identical to artifact of run 1dd6391c85ed4b43ab23788fdb64339f : True
+
+===== T9 POST /orders with a valid token  [17:40:01]
+202
+{'id': 1, 'status': 'pending', 'predicted_price': None, 'model_version': None}
+
+===== T10 after the worker processes the order  [17:40:02]
+order: priced 206279.828125 2, /health version: 2
+DB: 1|priced|206279.83|2
+
+===== T11 GET /orders/{id} and GET /orders include model_version  [17:40:05]
+True 2
+True
+
+===== T12 PATCH /orders/1 with property parameters  [17:40:06]
+{"id":1,"client_name":"John Smith","gr_liv_area":2500.0,"total_bsmt_sf":1000.0,"garage_area":500.0,"year_built":2005,"overall_qual":9,"ms_zoning":"RL","predicted_price":null,"model_version":null,"status":"pending","created_at":"2026-11-26T15:40:01.543925Z"} [200]
+after worker: priced 306174.03125 2
+
+===== T13 POST /orders/batch (10 items)  [17:40:07]
+200 total 10 priced 10
+  {'index': 0, 'order_id': 2, 'status': 'priced', 'predicted_price': 172985.09375, 'model_version': '2', 'error': None}
+  {'index': 1, 'order_id': 3, 'status': 'priced', 'predicted_price': 177893.0625, 'model_version': '2', 'error': None}
+  {'index': 2, 'order_id': 4, 'status': 'priced', 'predicted_price': 179259.40625, 'model_version': '2', 'error': None}
+
+===== T14 GET /orders without a token  [17:40:07]
+HTTP/1.1 401 Unauthorized
+www-authenticate: Bearer
+
+===== T15 restart forecast-api (no rebuild)  [17:40:07]
+image unchanged: yes ; /health: {"status":"ok","model_name":"house-price","model_alias":"prod","model_version":"2"}
+new order 12: priced 206279.828125 2
+
+===== R3.4 model replacement without rebuilding the forecast image: retrain -> register -> alias -> restart  [17:40:27]
+2026-11-26 15:41:34,043 INFO trainer: final XGBoost hold-out: {'test_r2': 0.875, 'test_mae': 19362.8809, 'test_rmse': 30960.4551, 'test_mape': 0.1122}
+2026-11-26 15:41:34,426 INFO trainer: registered house-price version 3, alias @baseline -> v3
+2026-11-26 15:41:34,697 INFO trainer: registered house-price version 4, alias @prod -> v4
+2026-11-26 15:41:34,698 INFO trainer: done in 57.5s: models:/house-price@prod -> version 4
+  v1 run=3bcf351db486482e8ee1b600d37e7854 (ridge-baseline) 
+  v2 run=1dd6391c85ed4b43ab23788fdb64339f (xgboost-final) 
+  v3 run=b6cabc9f7e7f4f8ebb4f2103e8510408 (ridge-baseline) @baseline
+  v4 run=41683a06755e4d859b2cc268e18dba8a (xgboost-final) @prod
+image unchanged: yes ; /health: {"status":"ok","model_name":"house-price","model_alias":"prod","model_version":"4"}
+
+===== T16 / R3.5 rollback experiment  [17:41:51]
+t0 17:41:52 @prod=v4  /health=4
+    predict P1: 206279.828125 4   P2: 414665.28125
+t1 17:41:57 promote second version: @prod -> v3
+t2 17:42:10 after restart /health=3
+    predict P1: 225874.77833625377 3   P2: 324111.6767475538
+    order 13 priced by: 225874.77833625377 3
+t3 17:42:17 rollback: @prod -> v4
+t4 17:42:29 after restart /health=4
+    predict P1: 206279.828125 4   P2: 414665.28125
+    data-stats follows the version: n_rows=1460
+
+===== T17 MODEL_ALIAS=nonexistent -> fail-fast  [17:42:36]
+2026-11-26 15:42:42,964 CRITICAL forecast-api: FATAL: cannot resolve models:/house-price@nonexistent in the MLflow registry (http://mlflow:5000): INVALID_PARAMETER_VALUE: Registered model alias nonexistent not found.
+    sys.exit(1)
+exit code: 3
+
+===== T18 forecast image content and .env  [17:42:44]
+/app:
+app
+pyproject.toml
+uv.lock
+/app/app:
+__init__.py
+main.py
+schemas.py
+csv files: 0
+train.py: 0
+model.pkl: 0
+MODEL_VERSION in .env: 0  | MODEL_NAME/ALIAS: MODEL_NAME=house-price MODEL_ALIAS=prod 
+
+===== T19 bonus: drift monitoring job  [17:42:49]
+enqueued drift_check job_id=7c0989ce92f8429584fed5b221b66c67
+orders-worker-1  | 2026-11-26 15:43:05,901 WARNING drift-monitor: DATA DRIFT DETECTED: share_of_drifted_features=1.00 > threshold=0.50 (model v4, 13 current orders, run b3b4f76fb0a149c38545260bcf595668)
+orders-worker-1  | 15:43:05:  14.49s ← 7c0989ce92f8429584fed5b221b66c67:drift_check ● {'status': 'ok', 'share': 1.0, 'drift_detected': True, 'run_id': 'b3b4f76fb0a14…
+orders-worker-1  | 2026-11-26 15:43:05,904 INFO arq.worker:  14.49s ← 7c0989ce92f8429584fed5b221b66c67:drift_check ● {'status': 'ok', 'share': 1.0, 'drift_detected': True, 'run_id': 'b3b4f76fb0a14…
+  drift-20261126-1543 b3b4f76fb0a149c38545260bcf595668 status=ok drift_detected=true model_version=4 metrics={'current_rows': 13.0, 'drift_score_GarageArea': 0.7503, 'drift_score_GrLivArea': 0.5164, 'drift_score_MSZoning': 0.2802, 'drift_score_OverallQual': 0.8893, 'drift_score_TotalBsmtSF': 0.7224, 'drift_score_YearBuilt': 1.124, 'n_drifted_features': 6.0, 'reference_rows': 1168.0, 'share_of_drifted_features': 1.0}
+  drift_report.html (3877644 B)
+  drift_report.json (2097 B)
+finished
